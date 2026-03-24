@@ -11,6 +11,28 @@
 
 ## 使用
 
+### 全局安装（推荐）
+
+在本工具目录执行：
+
+```bash
+dart pub global activate --source path .
+```
+
+确保你的 `PATH` 包含 `PUB_CACHE\\bin`（例如 `F:\\.pub\\Cache\\bin` 或 `C:\\Users\\<you>\\AppData\\Local\\Pub\\Cache\\bin`）。
+
+之后在任意 Flutter/Dart 项目目录下都可以直接运行：
+
+```bash
+tars_json_codegen ^
+  -i F:\repo\docs\disp-doc\6-tars\T1 ^
+  -r F:\repo\docs\disp-doc\6-tars\T1 ^
+  -o F:\repo\flutter\t1-client\monitor_desktop\packages\tdms_web\lib\src\tars_json ^
+  -I F:\repo\docs\disp-doc\6-tars\T1
+```
+
+### 直接运行（不安装）
+
 先在本工具目录安装依赖：
 
 ```bash

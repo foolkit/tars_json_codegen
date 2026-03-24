@@ -10,3 +10,5 @@ dependencies:
   args: ^2.6.0
   path: ^1.9.0
 
+executables:
+  tars_json_codegen: tars_json_codegen
