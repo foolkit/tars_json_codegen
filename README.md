@@ -11,53 +11,44 @@
 
 ## 使用
 
-### 全局安装（推荐）
+### 全局安装
 
-在本工具目录执行：
+将工具安装到全局环境中：
 
 ```bash
 dart pub global activate --source path .
 ```
 
-确保你的 `PATH` 包含 `PUB_CACHE\\bin`（例如 `F:\\.pub\\Cache\\bin` 或 `C:\\Users\\<you>\\AppData\\Local\\Pub\\Cache\\bin`）。
+*注：确保你的系统 `PATH` 包含 `PUB_CACHE/bin`（如 `C:\Users\<user>\AppData\Local\Pub\Cache\bin` 或 `~/.pub-cache/bin`），以便在任意目录执行 `tars_json_codegen`。*
 
-之后在任意 Flutter/Dart 项目目录下都可以直接运行：
+### 运行命令
+
+全局激活后，可以在任何 Flutter/Dart 项目中直接调用：
+
+```bash
+tars_json_codegen -i <tars_dir_or_file> -o <output_dart_dir> [-r <root_dir>] [-I <include_dir>]
+```
+
+**示例（基于目录）：**
+推荐把 `-r/--root` 指到你的 tars 根目录，这样输出目录结构与 tars 一致：
 
 ```bash
 tars_json_codegen ^
-  -i F:\repo\docs\disp-doc\6-tars\T1 ^
-  -r F:\repo\docs\disp-doc\6-tars\T1 ^
-  -o F:\repo\flutter\t1-client\monitor_desktop\packages\tdms_web\lib\src\tars_json ^
-  -I F:\repo\docs\disp-doc\6-tars\T1
+  -i ./path/to/tars/dir ^
+  -r ./path/to/tars/dir ^
+  -o ./lib/src/tars_json ^
+  -I ./path/to/tars/dir
 ```
 
-### 直接运行（不安装）
-
-先在本工具目录安装依赖：
-
+**示例（单个文件）：**
 ```bash
-cd tools/tars_json_codegen
-dart pub get
+tars_json_codegen ^
+  -i ./path/to/tars/dir/company.tars ^
+  -r ./path/to/tars/dir ^
+  -o ./lib/src/tars_json
 ```
 
-生成（推荐把 `-r/--root` 指到你的 tars 根目录，这样输出目录结构与 tars 一致）：
-
-```bash
-dart run bin/tars_json_codegen.dart ^
-  -i F:\repo\docs\disp-doc\6-tars\T1 ^
-  -r F:\repo\docs\disp-doc\6-tars\T1 ^
-  -o F:\repo\flutter\t1-client\monitor_desktop\packages\tdms_web\lib\src\tars_json ^
-  -I F:\repo\docs\disp-doc\6-tars\T1
-```
-
-如果入口是单个文件：
-
-```bash
-dart run bin/tars_json_codegen.dart ^
-  -i F:\repo\docs\disp-doc\6-tars\T1\basic_data\company.tars ^
-  -r F:\repo\docs\disp-doc\6-tars\T1 ^
-  -o F:\repo\flutter\t1-client\monitor_desktop\packages\tdms_web\lib\src\tars_json
-```
+### 生成序列化代码
 
 生成完成后，在“使用这些 Model 的 Dart/Flutter 包”里运行 build_runner：
 
