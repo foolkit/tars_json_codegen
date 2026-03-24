@@ -126,6 +126,12 @@ final class Lexer {
   String _readNumber() {
     final sb = StringBuffer();
     if (_peek() == '-') sb.write(_advance());
+    if (_peek() == '0' && (_peekNext() == 'x' || _peekNext() == 'X')) {
+      sb.write(_advance());
+      sb.write(_advance());
+      sb.write(_readWhile(_isHexDigit));
+      return sb.toString();
+    }
     sb.write(_readWhile(_isDigit));
     if (_peek() == '.') {
       sb.write(_advance());
@@ -161,6 +167,12 @@ final class Lexer {
     return code >= 48 && code <= 57;
   }
 
+  bool _isHexDigit(String c) {
+    final code = c.codeUnitAt(0);
+    return (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 70) ||
+        (code >= 97 && code <= 102);
+  }
+
   bool _isAlphaNumeric(String c) => _isAlpha(c) || _isDigit(c);
 }
-

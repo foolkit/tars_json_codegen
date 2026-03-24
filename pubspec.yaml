@@ -12,3 +12,6 @@ dependencies:
 
 executables:
   tars_json_codegen: tars_json_codegen
+
+dev_dependencies:
+  test: ^1.26.0

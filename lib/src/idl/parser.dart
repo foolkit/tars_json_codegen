@@ -27,12 +27,15 @@ final class IdlParser {
         module = _expect(TokenType.identifier, 'expected module name').lexeme;
         _expectLexeme('{', 'expected "{" after module name');
         while (!_checkLexeme('}') && !_isAtEnd) {
+          final start = _i;
           final d = _tryParseDecl();
           if (d != null) {
             decls.add(d);
             continue;
           }
-          _advance();
+          if (_i == start) {
+            _advance();
+          }
         }
         _expectLexeme('}', 'expected "}" to close module');
         if (_checkLexeme(';')) _advance();
@@ -141,7 +144,7 @@ final class IdlParser {
         int? v;
         if (_checkLexeme('=')) {
           _advance();
-          v = int.parse(_expect(TokenType.number, 'expected enum numeric value').lexeme);
+          v = _parseIntLiteral(_expect(TokenType.number, 'expected enum numeric value').lexeme);
         } else {
           v = nextAuto;
         }
@@ -159,6 +162,16 @@ final class IdlParser {
     _expectLexeme('}', 'expected "}" to close enum');
     if (_checkLexeme(';')) _advance();
     return IdlEnum(name: name, values: values);
+  }
+
+  int _parseIntLiteral(String s) {
+    final neg = s.startsWith('-');
+    final body = neg ? s.substring(1) : s;
+    if (body.startsWith('0x') || body.startsWith('0X')) {
+      final v = int.parse(body.substring(2), radix: 16);
+      return neg ? -v : v;
+    }
+    return int.parse(s);
   }
 
   IdlTypeRef _parseType() {
@@ -288,4 +301,3 @@ final class IdlParser {
 
   bool get _isAtEnd => _peek().type == TokenType.eof;
 }
-
