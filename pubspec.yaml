@@ -1,0 +1,12 @@
+name: tars_json_codegen
+description: Generate JsonSerializable Dart models from Tars IDL (.tars)
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  args: ^2.6.0
+  path: ^1.9.0
+
