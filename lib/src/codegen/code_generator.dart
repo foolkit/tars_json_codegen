@@ -39,9 +39,10 @@ final class _TypeDef {
 }
 
 final class CodeGenerator {
-  CodeGenerator({this.prefixWithModule = true});
+  CodeGenerator({this.prefixWithModule = true, this.moduleAsSubdir = true});
 
   final bool prefixWithModule;
+  final bool moduleAsSubdir;
 
   List<GeneratedFile> generateAll(
     LoadedIdl loaded, {
@@ -53,11 +54,13 @@ final class CodeGenerator {
     for (final file in loaded.files.values) {
       final outputPath = _outputPathFor(
         tarsFilePath: file.path,
+        module: file.module,
         outputRoot: outputRoot,
         rootForRelativize: rootForRelativize,
       );
       final contents = _generateFile(
         file,
+        loaded.files,
         index,
         outputPath,
         outputRoot,
@@ -104,6 +107,7 @@ final class CodeGenerator {
 
   String _generateFile(
     IdlFile file,
+    Map<String, IdlFile> allFiles,
     Map<_QualifiedType, _TypeDef> index,
     String outputPath,
     String outputRoot,
@@ -112,6 +116,7 @@ final class CodeGenerator {
     final partName = '${p.basenameWithoutExtension(outputPath)}.g.dart';
     final imports = _collectImports(
       file,
+      allFiles,
       index,
       outputPath,
       outputRoot,
@@ -150,6 +155,7 @@ final class CodeGenerator {
 
   List<String> _collectImports(
     IdlFile file,
+    Map<String, IdlFile> allFiles,
     Map<_QualifiedType, _TypeDef> index,
     String outputPath,
     String outputRoot,
@@ -182,8 +188,11 @@ final class CodeGenerator {
 
     final imports = <String>[];
     for (final depTarsPath in neededFiles.toList()..sort()) {
+      final depFile = allFiles[depTarsPath];
+      if (depFile == null) continue;
       final depOutPath = _outputPathFor(
         tarsFilePath: depTarsPath,
+        module: depFile.module,
         outputRoot: outputRoot,
         rootForRelativize: rootForRelativize,
       );
@@ -351,13 +360,15 @@ final class CodeGenerator {
 
   String _outputPathFor({
     required String tarsFilePath,
+    required String module,
     required String outputRoot,
     required String rootForRelativize,
   }) {
     final rel = p.relative(tarsFilePath, from: rootForRelativize);
     final relNorm = rel.startsWith('..') ? p.basename(tarsFilePath) : rel;
     final dartRel = p.setExtension(relNorm, '.dart');
-    return p.normalize(p.absolute(p.join(outputRoot, dartRel)));
+    final dartRelWithModule = moduleAsSubdir ? p.join(module, dartRel) : dartRel;
+    return p.normalize(p.absolute(p.join(outputRoot, dartRelWithModule)));
   }
 
   String _dartImportPath({required String from, required String to}) {

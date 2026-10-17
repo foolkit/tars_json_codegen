@@ -8,6 +8,7 @@
 - 解析 `#include` / `include`（相对路径），自动递归生成依赖的 `.tars`
 - 生成 `@JsonSerializable(explicitToJson: true)`、`part '*.g.dart'`、`@JsonValue`（enum）和必要的 `@JsonKey(defaultValue/name)`
 - 默认会把“类型名”加上 module 前缀（例如 `company::Company` → `CompanyCompany`），避免跨文件同名冲突并兼容 json_serializable 的代码生成（可用 `--no-module-prefix` 关闭）
+- 默认会把输出文件放到以 module 命名的子目录下（可用 `--no-module-subdir` 关闭）
 
 ## 使用
 

@@ -1,0 +1,7 @@
+module foo
+{
+    struct bar {
+        0 optional long id = 0;
+        1 optional string name;
+    };
+};
