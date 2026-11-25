@@ -24,30 +24,64 @@ dart pub global activate --source path .
 
 ### 运行命令
 
-全局激活后，可以在任何 Flutter/Dart 项目中直接调用：
+全局激活后，可以在任何 Flutter/Dart 项目中直接调用。支持三种写法：
 
 ```bash
-tars_json_codegen -i <tars_dir_or_file> -o <output_dart_dir> [-r <root_dir>] [-I <include_dir>]
+# 方式一：目录简写，读取 <DIR>/tars_json_codegen.json
+tars_json_codegen .
+
+# 方式二：显式指定配置文件
+tars_json_codegen -f tars_json_codegen.json
+
+# 方式三：命令行直接传参
+tars_json_codegen -i <relative_path> -o <output_dir> [-r <root_dir>] [-I <include_dir>]
 ```
 
+`-i/--input` 只接受**相对路径**：实际输入路径 = 根目录（`-r/--root`）+ `-i`。根目录未指定时，默认为当前目录（使用配置文件时为配置文件所在目录）。`-i` 可以重复传入多个文件或目录。
+
 **示例（基于目录）：**
-推荐把 `-r/--root` 指到你的 tars 根目录，这样输出目录结构与 tars 一致：
 
 ```bash
 tars_json_codegen ^
-  -i ./path/to/tars/dir ^
+  -i . ^
   -r ./path/to/tars/dir ^
   -o ./lib/src/tars_json ^
   -I ./path/to/tars/dir
 ```
 
-**示例（单个文件）：**
+**示例（单个文件，路径相对 root）：**
+
 ```bash
 tars_json_codegen ^
-  -i ./path/to/tars/dir/company.tars ^
+  -i company.tars ^
   -r ./path/to/tars/dir ^
   -o ./lib/src/tars_json
 ```
+
+### 配置文件
+
+在项目根目录放置 `tars_json_codegen.json`，之后执行 `tars_json_codegen .` 即可批量生成：
+
+```json
+{
+  "root": "path/to/tars",
+  "input": ["company.tars", "service"],
+  "output": "lib/src/tars_json",
+  "include": ["path/to/tars"],
+  "recurse": true,
+  "write": true,
+  "modulePrefix": true,
+  "moduleSubdir": true
+}
+```
+
+- `root`：根目录，`input` 中的相对路径基于它解析；`root` 自身若为相对路径，则基于配置文件所在目录。缺省为配置文件所在目录。
+- `input`：必填，字符串或字符串数组（也接受 `inputs`），每项为相对 `root` 的 `.tars` 文件或目录。
+- `output`：必填，输出目录；相对路径基于配置文件所在目录（也接受 `outDir`）。
+- `include`：额外 include 搜索目录（也接受 `includes`），相对路径基于配置文件所在目录；命令行 `-I` 会与配置合并。
+- `recurse` / `write` / `modulePrefix` / `moduleSubdir`：对应同名命令行开关。
+
+键名不区分大小写，`modulePrefix`、`module_prefix`、`module-prefix` 等价。命令行显式传入的参数优先于配置文件；一旦传入 `-i`，将完全替换配置中的 `input`。
 
 ### 生成序列化代码
 
