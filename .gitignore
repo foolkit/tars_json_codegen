@@ -7,4 +7,5 @@ pubspec_overrides.yaml
 .vscode/
 .DS_Store
 *.log
+.temp/
 
