@@ -205,8 +205,10 @@ final class CodeGenerator {
     final sb = StringBuffer();
     sb.writeln("@JsonEnum(valueField: 'value')");
     sb.writeln('enum $dartName {');
-    for (final v in e.values) {
-      sb.writeln('  ${_dartSafeIdentifier(v.name)}(${v.value}),');
+    for (var i = 0; i < e.values.length; i++) {
+      final v = e.values[i];
+      final sep = i == e.values.length - 1 ? ';' : ',';
+      sb.writeln('  ${_dartSafeIdentifier(v.name)}(${v.value})$sep');
     }
     sb.writeln();
     sb.writeln('  const $dartName(this.value);');
