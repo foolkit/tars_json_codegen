@@ -263,7 +263,8 @@ ArgParser buildArgParser() {
       defaultsTo: true,
       help:
           'Prefix generated type names with module to avoid name '
-          'collisions.',
+          'collisions. When disabled, colliding imports are instead '
+          'aliased by module name.',
     )
     ..addFlag(
       'module-subdir',

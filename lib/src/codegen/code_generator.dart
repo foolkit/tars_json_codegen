@@ -38,6 +38,28 @@ final class _TypeDef {
   final String dartName;
 }
 
+/// A single `import` line in a generated file.
+final class _ImportSpec {
+  const _ImportSpec({required this.dartPath, this.alias});
+
+  final String dartPath;
+
+  /// Import prefix, e.g. `foo` for `import '...' as foo;`.
+  final String? alias;
+}
+
+/// Import plan for one generated file.
+///
+/// [names] maps qualified types to the identifier that should be used when
+/// referring to them inside the generated library: local types stay as-is,
+/// while imported types may be prefixed with an import alias.
+final class _ImportPlan {
+  const _ImportPlan({required this.imports, required this.names});
+
+  final List<_ImportSpec> imports;
+  final Map<_QualifiedType, String> names;
+}
+
 final class CodeGenerator {
   CodeGenerator({this.prefixWithModule = true, this.moduleAsSubdir = true});
 
@@ -114,7 +136,7 @@ final class CodeGenerator {
     String rootForRelativize,
   ) {
     final partName = '${p.basenameWithoutExtension(outputPath)}.g.dart';
-    final imports = _collectImports(
+    final plan = _planImports(
       file,
       allFiles,
       index,
@@ -125,8 +147,9 @@ final class CodeGenerator {
 
     final sb = StringBuffer();
     sb.writeln("import 'package:json_annotation/json_annotation.dart';");
-    for (final imp in imports) {
-      sb.writeln("import '$imp';");
+    for (final imp in plan.imports) {
+      final alias = imp.alias == null ? '' : ' as ${imp.alias}';
+      sb.writeln("import '${imp.dartPath}'$alias;");
     }
     sb.writeln("part '$partName';");
     sb.writeln();
@@ -145,6 +168,7 @@ final class CodeGenerator {
           className: def.dartName,
           struct: s,
           index: index,
+          names: plan.names,
         ),
       );
       sb.writeln();
@@ -153,7 +177,7 @@ final class CodeGenerator {
     return sb.toString();
   }
 
-  List<String> _collectImports(
+  _ImportPlan _planImports(
     IdlFile file,
     Map<String, IdlFile> allFiles,
     Map<_QualifiedType, _TypeDef> index,
@@ -161,16 +185,21 @@ final class CodeGenerator {
     String outputRoot,
     String rootForRelativize,
   ) {
-    final neededFiles = <String>{};
+    final refsByFile = <String, Set<_QualifiedType>>{};
 
     void visitType(IdlTypeRef type) {
       type.when(
         primitive: (_) {},
         named: (t) {
           final module = t.module ?? file.module;
-          final def = index[_QualifiedType(module, t.name)];
+          final key = _QualifiedType(module, t.name);
+          final def = index[key];
           if (def == null) return;
-          if (def.filePath != file.path) neededFiles.add(def.filePath);
+          if (def.filePath != file.path) {
+            refsByFile
+                .putIfAbsent(def.filePath, () => <_QualifiedType>{})
+                .add(key);
+          }
         },
         vector: (t) => visitType(t.elementType),
         map: (t) {
@@ -186,19 +215,68 @@ final class CodeGenerator {
       }
     }
 
-    final imports = <String>[];
-    for (final depTarsPath in neededFiles.toList()..sort()) {
+    // Names already used by declarations in this generated library. Keeping
+    // track of them lets us import a module without an alias when its type
+    // names do not clash, and switch to `import ... as foo;` when they do.
+    final usedNames = <String>{};
+    for (final e in file.enums) {
+      usedNames.add(index[_QualifiedType(file.module, e.name)]!.dartName);
+    }
+    for (final s in file.structs) {
+      usedNames.add(index[_QualifiedType(file.module, s.name)]!.dartName);
+    }
+
+    final names = <_QualifiedType, String>{};
+    final imports = <_ImportSpec>[];
+    for (final depTarsPath in refsByFile.keys.toList()..sort()) {
       final depFile = allFiles[depTarsPath];
       if (depFile == null) continue;
+      final keys = refsByFile[depTarsPath]!;
+      final bareNames = <String>{for (final k in keys) index[k]!.dartName};
+      final bareNamesSorted = bareNames.toList()..sort();
+
+      String? alias;
+      if (bareNamesSorted.any(usedNames.contains)) {
+        alias = _uniqueImportAlias(depFile.module, usedNames);
+      }
+
+      if (alias != null) {
+        for (final k in keys) {
+          names[k] = '$alias.${index[k]!.dartName}';
+        }
+      } else {
+        usedNames.addAll(bareNamesSorted);
+        for (final k in keys) {
+          names[k] = index[k]!.dartName;
+        }
+      }
+
       final depOutPath = _outputPathFor(
         tarsFilePath: depTarsPath,
         module: depFile.module,
         outputRoot: outputRoot,
         rootForRelativize: rootForRelativize,
       );
-      imports.add(_dartImportPath(from: outputPath, to: depOutPath));
+      imports.add(
+        _ImportSpec(
+          dartPath: _dartImportPath(from: outputPath, to: depOutPath),
+          alias: alias,
+        ),
+      );
     }
-    return imports;
+    return _ImportPlan(imports: imports, names: names);
+  }
+
+  String _uniqueImportAlias(String module, Set<String> usedNames) {
+    final base = _dartSafeIdentifier(module);
+    var candidate = base;
+    var index = 2;
+    while (usedNames.contains(candidate)) {
+      candidate = '$base$index';
+      index++;
+    }
+    usedNames.add(candidate);
+    return candidate;
   }
 
   String _renderEnum(String dartName, IdlEnum e) {
@@ -223,6 +301,7 @@ final class CodeGenerator {
     required String className,
     required IdlStruct struct,
     required Map<_QualifiedType, _TypeDef> index,
+    required Map<_QualifiedType, String> names,
   }) {
     final sb = StringBuffer();
     sb.writeln('@JsonSerializable(explicitToJson: true)');
@@ -230,7 +309,7 @@ final class CodeGenerator {
 
     final fieldInfos = <_FieldInfo>[];
     for (final f in struct.fields) {
-      fieldInfos.add(_fieldInfo(file, f, index));
+      fieldInfos.add(_fieldInfo(file, f, index, names));
     }
 
     for (final fi in fieldInfos) {
@@ -265,6 +344,7 @@ final class CodeGenerator {
     IdlFile file,
     IdlField field,
     Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
   ) {
     final rawName = field.name;
     final safeName = _dartSafeIdentifier(rawName);
@@ -274,12 +354,12 @@ final class CodeGenerator {
       annotations.add("@JsonKey(name: '$rawName')");
     }
 
-    final defaultLiteral = _defaultLiteral(file, field, index);
+    final defaultLiteral = _defaultLiteral(file, field, index, names);
     if (defaultLiteral != null) {
       annotations.add('@JsonKey(defaultValue: $defaultLiteral)');
     }
 
-    final baseType = _dartType(file, field.type, index);
+    final baseType = _dartType(file, field.type, index, names);
     final isRequired = field.requiredness == IdlRequiredness.required;
     final dartType = isRequired ? baseType : '$baseType?';
     final ctorParam = isRequired ? 'required this.$safeName' : 'this.$safeName';
@@ -296,6 +376,7 @@ final class CodeGenerator {
     IdlFile file,
     IdlField field,
     Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
   ) {
     final dv = field.defaultValue;
     if (dv == null) return null;
@@ -309,6 +390,7 @@ final class CodeGenerator {
         field,
         id,
         index,
+        names,
       ),
     };
   }
@@ -318,21 +400,23 @@ final class CodeGenerator {
     IdlField field,
     IdlIdentifierDefault identifier,
     Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
   ) {
     final ft = field.type;
     if (ft is! IdlNamedType) return null;
-    final enumModule = ft.module ?? file.module;
-    final enumDef = index[_QualifiedType(enumModule, ft.name)];
+    final enumKey = _QualifiedType(ft.module ?? file.module, ft.name);
+    final enumDef = index[enumKey];
     if (enumDef == null || enumDef.kind != IdlDeclKind.enumType) return null;
 
     final memberName = _dartSafeIdentifier(identifier.name);
-    return '${enumDef.dartName}.$memberName';
+    return '${_referencedName(enumKey, enumDef, names)}.$memberName';
   }
 
   String _dartType(
     IdlFile file,
     IdlTypeRef type,
     Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
   ) {
     return type.when(
       primitive: (t) => switch (t.kind) {
@@ -347,14 +431,23 @@ final class CodeGenerator {
       },
       named: (t) {
         final module = t.module ?? file.module;
-        final def = index[_QualifiedType(module, t.name)];
+        final key = _QualifiedType(module, t.name);
+        final def = index[key];
         if (def == null) return _dartSafeTypeName(t.name);
-        return def.dartName;
+        return _referencedName(key, def, names);
       },
-      vector: (t) => 'List<${_dartType(file, t.elementType, index)}>',
+      vector: (t) => 'List<${_dartType(file, t.elementType, index, names)}>',
       map: (t) =>
-          'Map<${_dartType(file, t.keyType, index)}, ${_dartType(file, t.valueType, index)}>',
+          'Map<${_dartType(file, t.keyType, index, names)}, ${_dartType(file, t.valueType, index, names)}>',
     );
+  }
+
+  String _referencedName(
+    _QualifiedType key,
+    _TypeDef def,
+    Map<_QualifiedType, String> names,
+  ) {
+    return names[key] ?? def.dartName;
   }
 
   String _dartTypeName({required String module, required String name}) {
@@ -373,7 +466,9 @@ final class CodeGenerator {
     final rel = p.relative(tarsFilePath, from: rootForRelativize);
     final relNorm = rel.startsWith('..') ? p.basename(tarsFilePath) : rel;
     final dartRel = p.setExtension(relNorm, '.dart');
-    final dartRelWithModule = moduleAsSubdir ? p.join(module, dartRel) : dartRel;
+    final dartRelWithModule = moduleAsSubdir
+        ? p.join(module, dartRel)
+        : dartRel;
     return p.normalize(p.absolute(p.join(outputRoot, dartRelWithModule)));
   }
 

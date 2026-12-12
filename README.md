@@ -8,6 +8,7 @@
 - 解析 `#include` / `include`（相对路径），自动递归生成依赖的 `.tars`
 - 生成 `@JsonSerializable(explicitToJson: true)`、`part '*.g.dart'`、`@JsonEnum(valueField: 'value')`（enum 生成带 `value` 字段的 enhanced enum）和必要的 `@JsonKey(defaultValue/name)`
 - 默认会把“类型名”加上 module 前缀（例如 `company::Company` → `CompanyCompany`），避免跨文件同名冲突并兼容 json_serializable 的代码生成（可用 `--no-module-prefix` 关闭）
+- 关闭 module 前缀后，类型保持原始名字；跨文件引用同名类型时，会自动用模块名作为导入别名区分（例如 `import '../foo/foo.dart' as foo;` 并引用 `foo.Foo`），没有同名冲突时不加别名
 - 默认会把输出文件放到以 module 命名的子目录下（可用 `--no-module-subdir` 关闭）
 
 ## 使用
