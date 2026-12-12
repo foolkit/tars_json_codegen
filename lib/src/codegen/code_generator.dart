@@ -40,12 +40,37 @@ final class _TypeDef {
 
 /// A single `import` line in a generated file.
 final class _ImportSpec {
-  const _ImportSpec({required this.dartPath, this.alias});
+  const _ImportSpec({
+    required this.dartPath,
+    this.alias,
+    this.hide = const <String>[],
+  });
 
   final String dartPath;
 
   /// Import prefix, e.g. `foo` for `import '...' as foo;`.
   final String? alias;
+
+  /// Names hidden from an unaliased import, e.g. `hide Config`.
+  final List<String> hide;
+}
+
+final class _Dependency {
+  _Dependency({
+    required this.path,
+    required this.file,
+    required this.declared,
+    required this.refs,
+  });
+
+  final String path;
+  final IdlFile file;
+
+  /// All top-level type names declared by [file].
+  final Set<String> declared;
+
+  /// Type names declared by [file] that the current file actually uses.
+  final Set<String> refs;
 }
 
 /// Import plan for one generated file.
@@ -154,7 +179,8 @@ final class CodeGenerator {
     sb.writeln("import 'package:json_annotation/json_annotation.dart';");
     for (final imp in plan.imports) {
       final alias = imp.alias == null ? '' : ' as ${imp.alias}';
-      sb.writeln("import '${imp.dartPath}'$alias;");
+      final hide = imp.hide.isEmpty ? '' : ' hide ${imp.hide.join(', ')}';
+      sb.writeln("import '${imp.dartPath}'$alias$hide;");
     }
     sb.writeln("part '$partName';");
     sb.writeln();
@@ -220,56 +246,126 @@ final class CodeGenerator {
       }
     }
 
-    // Names already used by declarations in this generated library. Keeping
-    // track of them lets us import a module without an alias when its type
-    // names do not clash, and switch to `import ... as foo;` when they do.
-    final usedNames = <String>{};
-    for (final e in file.enums) {
-      usedNames.add(index[_QualifiedType(file.module, e.name)]!.dartName);
+    final localNames = _declaredTypeNames(file);
+
+    final deps = <_Dependency>[];
+    for (final depTarsPath in refsByFile.keys.toList()..sort()) {
+      final depFile = allFiles[depTarsPath];
+      if (depFile == null) continue;
+      deps.add(
+        _Dependency(
+          path: depTarsPath,
+          file: depFile,
+          declared: _declaredTypeNames(depFile),
+          refs: {for (final k in refsByFile[depTarsPath]!) index[k]!.dartName},
+        ),
+      );
     }
-    for (final s in file.structs) {
-      usedNames.add(index[_QualifiedType(file.module, s.name)]!.dartName);
+
+    // A dependency must be aliased when a type we use from it clashes with a
+    // declaration of the current library: a local name cannot be hidden.
+    final aliased = <String>{
+      for (final d in deps)
+        if (d.refs.any(localNames.contains)) d.path,
+    };
+
+    // At most one plain import may expose a given name. When several
+    // dependencies are used for the same type name, keep the first one plain
+    // and alias the rest.
+    final refsByName = <String, List<String>>{};
+    for (final d in deps) {
+      for (final n in d.refs) {
+        refsByName.putIfAbsent(n, () => <String>[]).add(d.path);
+      }
+    }
+    for (final paths in refsByName.values) {
+      final plain = paths.where((p) => !aliased.contains(p)).toList()..sort();
+      for (var i = 1; i < plain.length; i++) {
+        aliased.add(plain[i]);
+      }
+    }
+
+    final plainDeps = <_Dependency>[
+      for (final d in deps)
+        if (!aliased.contains(d.path)) d,
+    ];
+
+    // Decide which dependency owns each exposed name. A dependency that
+    // actually uses the name wins over one that merely declares it; the
+    // latter can hide the name instead of forcing an alias on the former.
+    final exposerByName = <String, String>{};
+    for (final d in plainDeps) {
+      for (final n in d.declared) {
+        if (localNames.contains(n)) continue;
+        exposerByName.putIfAbsent(n, () => d.path);
+      }
+    }
+    for (final d in plainDeps) {
+      for (final n in d.refs) {
+        exposerByName[n] = d.path;
+      }
+    }
+
+    final hiddenByDep = <String, Set<String>>{};
+    final visibleNames = <String>{...localNames};
+    for (final d in plainDeps) {
+      final hidden = <String>{
+        for (final n in d.declared)
+          if (localNames.contains(n) || exposerByName[n] != d.path) n,
+      };
+      hiddenByDep[d.path] = hidden;
+      visibleNames.addAll(d.declared.difference(hidden));
+    }
+
+    final aliases = <String, String>{};
+    for (final d in deps) {
+      if (!aliased.contains(d.path)) continue;
+      aliases[d.path] = _uniqueImportAlias(d.file.module, visibleNames);
     }
 
     final names = <_QualifiedType, String>{};
     final imports = <_ImportSpec>[];
-    for (final depTarsPath in refsByFile.keys.toList()..sort()) {
-      final depFile = allFiles[depTarsPath];
-      if (depFile == null) continue;
-      final keys = refsByFile[depTarsPath]!;
-      final bareNames = <String>{for (final k in keys) index[k]!.dartName};
-      final bareNamesSorted = bareNames.toList()..sort();
-
-      String? alias;
-      if (bareNamesSorted.any(usedNames.contains)) {
-        alias = _uniqueImportAlias(depFile.module, usedNames);
-      }
-
+    for (final d in deps) {
+      final keys = refsByFile[d.path]!;
+      final alias = aliases[d.path];
       if (alias != null) {
         for (final k in keys) {
           names[k] = '$alias.${index[k]!.dartName}';
         }
       } else {
-        usedNames.addAll(bareNamesSorted);
         for (final k in keys) {
           names[k] = index[k]!.dartName;
         }
       }
 
       final depOutPath = _outputPathFor(
-        tarsFilePath: depTarsPath,
-        module: depFile.module,
+        tarsFilePath: d.path,
+        module: d.file.module,
         outputRoot: outputRoot,
         rootForRelativize: rootForRelativize,
       );
+      var hide = const <String>[];
+      if (alias == null) {
+        hide = (hiddenByDep[d.path] ?? const <String>{}).toList()..sort();
+      }
       imports.add(
         _ImportSpec(
           dartPath: _dartImportPath(from: outputPath, to: depOutPath),
           alias: alias,
+          hide: hide,
         ),
       );
     }
     return _ImportPlan(imports: imports, names: names);
+  }
+
+  Set<String> _declaredTypeNames(IdlFile file) {
+    return <String>{
+      for (final e in file.enums)
+        _dartTypeName(module: file.module, name: e.name),
+      for (final s in file.structs)
+        _dartTypeName(module: file.module, name: s.name),
+    };
   }
 
   String _uniqueImportAlias(String module, Set<String> usedNames) {
@@ -312,9 +408,31 @@ final class CodeGenerator {
     sb.writeln('@JsonSerializable(explicitToJson: true)');
     sb.writeln('class $className {');
 
-    final fieldInfos = <_FieldInfo>[];
+    // Identifiers used in field type annotations / enum defaults are visible
+    // inside the class body. A field with the same name would shadow (and
+    // break) them, so such fields get a `_` suffix.
+    final reserved = <String>{className};
     for (final f in struct.fields) {
-      fieldInfos.add(_fieldInfo(file, f, index, names));
+      _collectTypeIdentifiers(f.type, file, index, names, reserved);
+      _collectDefaultIdentifiers(f, file, index, names, reserved);
+    }
+
+    final fieldNames = <String>[];
+    final usedFieldNames = <String>{};
+    for (final f in struct.fields) {
+      var name = _dartSafeIdentifier(f.name);
+      while (reserved.contains(name) || usedFieldNames.contains(name)) {
+        name = '${name}_';
+      }
+      usedFieldNames.add(name);
+      fieldNames.add(name);
+    }
+
+    final fieldInfos = <_FieldInfo>[];
+    for (var i = 0; i < struct.fields.length; i++) {
+      fieldInfos.add(
+        _fieldInfo(file, struct.fields[i], index, names, fieldNames[i]),
+      );
     }
 
     for (final fi in fieldInfos) {
@@ -350,18 +468,18 @@ final class CodeGenerator {
     IdlField field,
     Map<_QualifiedType, _TypeDef> index,
     Map<_QualifiedType, String> names,
+    String safeName,
   ) {
     final rawName = field.name;
-    final safeName = _dartSafeIdentifier(rawName);
     final annotations = <String>[];
 
-    if (safeName != rawName) {
-      annotations.add("@JsonKey(name: '$rawName')");
-    }
-
     final defaultLiteral = _defaultLiteral(file, field, index, names);
-    if (defaultLiteral != null) {
-      annotations.add('@JsonKey(defaultValue: $defaultLiteral)');
+    final jsonKeyArgs = <String>[
+      if (safeName != rawName) "name: '$rawName'",
+      if (defaultLiteral != null) 'defaultValue: $defaultLiteral',
+    ];
+    if (jsonKeyArgs.isNotEmpty) {
+      annotations.add('@JsonKey(${jsonKeyArgs.join(', ')})');
     }
 
     final baseType = _dartType(file, field.type, index, names);
@@ -424,16 +542,7 @@ final class CodeGenerator {
     Map<_QualifiedType, String> names,
   ) {
     return type.when(
-      primitive: (t) => switch (t.kind) {
-        IdlPrimitiveKind.boolean => 'bool',
-        IdlPrimitiveKind.byte => 'int',
-        IdlPrimitiveKind.shortInt => 'int',
-        IdlPrimitiveKind.int32 => 'int',
-        IdlPrimitiveKind.int64 => 'int',
-        IdlPrimitiveKind.float32 => 'double',
-        IdlPrimitiveKind.float64 => 'double',
-        IdlPrimitiveKind.string => 'String',
-      },
+      primitive: (t) => _primitiveDartType(t.kind),
       named: (t) {
         final module = t.module ?? file.module;
         final key = _QualifiedType(module, t.name);
@@ -453,6 +562,70 @@ final class CodeGenerator {
     Map<_QualifiedType, String> names,
   ) {
     return names[key] ?? def.dartName;
+  }
+
+  String _primitiveDartType(IdlPrimitiveKind kind) {
+    return switch (kind) {
+      IdlPrimitiveKind.boolean => 'bool',
+      IdlPrimitiveKind.byte => 'int',
+      IdlPrimitiveKind.shortInt => 'int',
+      IdlPrimitiveKind.int32 => 'int',
+      IdlPrimitiveKind.int64 => 'int',
+      IdlPrimitiveKind.float32 => 'double',
+      IdlPrimitiveKind.float64 => 'double',
+      IdlPrimitiveKind.string => 'String',
+    };
+  }
+
+  void _collectTypeIdentifiers(
+    IdlTypeRef type,
+    IdlFile file,
+    Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
+    Set<String> out,
+  ) {
+    type.when(
+      primitive: (t) => out.add(_primitiveDartType(t.kind)),
+      named: (t) {
+        final key = _QualifiedType(t.module ?? file.module, t.name);
+        final def = index[key];
+        final reference = def == null
+            ? _dartSafeTypeName(t.name)
+            : _referencedName(key, def, names);
+        out.add(_leadingIdentifier(reference));
+      },
+      vector: (t) {
+        out.add('List');
+        _collectTypeIdentifiers(t.elementType, file, index, names, out);
+      },
+      map: (t) {
+        out.add('Map');
+        _collectTypeIdentifiers(t.keyType, file, index, names, out);
+        _collectTypeIdentifiers(t.valueType, file, index, names, out);
+      },
+    );
+  }
+
+  void _collectDefaultIdentifiers(
+    IdlField field,
+    IdlFile file,
+    Map<_QualifiedType, _TypeDef> index,
+    Map<_QualifiedType, String> names,
+    Set<String> out,
+  ) {
+    final dv = field.defaultValue;
+    if (dv is! IdlIdentifierDefault) return;
+    final ft = field.type;
+    if (ft is! IdlNamedType) return;
+    final enumKey = _QualifiedType(ft.module ?? file.module, ft.name);
+    final enumDef = index[enumKey];
+    if (enumDef == null || enumDef.kind != IdlDeclKind.enumType) return;
+    out.add(_leadingIdentifier(_referencedName(enumKey, enumDef, names)));
+  }
+
+  String _leadingIdentifier(String reference) {
+    final dot = reference.indexOf('.');
+    return dot == -1 ? reference : reference.substring(0, dot);
   }
 
   String _dartTypeName({required String module, required String name}) {

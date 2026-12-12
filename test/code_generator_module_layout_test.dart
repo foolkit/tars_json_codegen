@@ -213,6 +213,228 @@ module bar {
       expect(barOut.contents, contains('final Qux? qux;'));
     });
 
+    test('detects conflicts from unreferenced declarations of includes', () {
+      const srcA = '''
+module a {
+  struct Foo {
+    0 optional int id;
+  };
+  struct Bar {
+    0 optional int id;
+  };
+};
+''';
+      const srcB = '''
+module b {
+  struct Bar {
+    0 optional int id;
+  };
+};
+''';
+      const srcBar = '''
+module bar {
+  struct Q {
+    0 optional a::Foo foo;
+    1 optional b::Bar bar;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final aPath = p.join(root, 'a.tars');
+      final bPath = p.join(root, 'b.tars');
+      final barPath = p.join(root, 'bar.tars');
+      final loaded = LoadedIdl(
+        files: {
+          aPath: parse(filePath: aPath, src: srcA),
+          bPath: parse(filePath: bPath, src: srcB),
+          barPath: parse(filePath: barPath, src: srcBar),
+        },
+      );
+
+      final g = CodeGenerator(prefixWithModule: false, moduleAsSubdir: true);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      final barOut = outputs.singleWhere(
+        (o) => p.basename(o.outputPath) == 'bar.dart',
+      );
+      // `a.dart` declares an unused Bar, while b::Bar is actually used. The
+      // unused one is hidden instead of aliasing the import that is used.
+      expect(barOut.contents, contains("import '../a/a.dart' hide Bar;"));
+      expect(barOut.contents, contains("import '../b/b.dart';"));
+      expect(barOut.contents, isNot(contains("import '../b/b.dart' as b;")));
+      expect(barOut.contents, contains('final Foo? foo;'));
+      expect(barOut.contents, contains('final Bar? bar;'));
+    });
+
+    test('field names shadowing the import alias get a "_" suffix', () {
+      const srcFoo = '''
+module foo {
+  struct Foo {
+    0 optional int id;
+  };
+};
+''';
+      const srcBar = '''
+module bar {
+  struct Foo {
+    0 optional int id;
+  };
+  struct Bar {
+    0 optional foo::Foo target;
+    1 optional string foo;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final fooPath = p.join(root, 'foo.tars');
+      final barPath = p.join(root, 'bar.tars');
+      final loaded = LoadedIdl(
+        files: {
+          fooPath: parse(filePath: fooPath, src: srcFoo),
+          barPath: parse(filePath: barPath, src: srcBar),
+        },
+      );
+
+      final g = CodeGenerator(prefixWithModule: false, moduleAsSubdir: true);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      final barOut = outputs.singleWhere(
+        (o) => p.basename(o.outputPath) == 'bar.dart',
+      );
+      expect(barOut.contents, contains("import '../foo/foo.dart' as foo;"));
+      expect(barOut.contents, contains('final foo.Foo? target;'));
+      expect(barOut.contents, contains("@JsonKey(name: 'foo')"));
+      expect(barOut.contents, contains('final String? foo_;'));
+    });
+
+    test('field names shadowing a referenced type get a "_" suffix', () {
+      const src = '''
+module M {
+  struct Foo {
+    0 optional int id;
+  };
+  struct Bar {
+    0 optional Foo Foo;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final filePath = p.join(root, 'a.tars');
+      final loaded = LoadedIdl(
+        files: {filePath: parse(filePath: filePath, src: src)},
+      );
+
+      final g = CodeGenerator(prefixWithModule: false, moduleAsSubdir: false);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      expect(outputs.single.contents, contains("@JsonKey(name: 'Foo')"));
+      expect(outputs.single.contents, contains('final Foo? Foo_;'));
+    });
+
+    test('field names shadowing a primitive type get a "_" suffix', () {
+      const src = '''
+module M {
+  struct S {
+    0 optional string String;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final filePath = p.join(root, 'a.tars');
+      final loaded = LoadedIdl(
+        files: {filePath: parse(filePath: filePath, src: src)},
+      );
+
+      final g = CodeGenerator(prefixWithModule: false, moduleAsSubdir: false);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      expect(outputs.single.contents, contains("@JsonKey(name: 'String')"));
+      expect(outputs.single.contents, contains('final String? String_;'));
+    });
+
+    test('hides an unused name instead of aliasing the used import', () {
+      const srcCompany = '''
+module company {
+  struct Config {
+    0 optional int id;
+  };
+  struct Company {
+    0 optional int id;
+  };
+};
+''';
+      const srcRole = '''
+module role {
+  struct Config {
+    0 optional int id;
+  };
+};
+''';
+      const srcBasic = '''
+module basic_data {
+  struct Info {
+    0 optional company::Company company;
+    1 optional role::Config config;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final companyPath = p.join(root, 'company.tars');
+      final rolePath = p.join(root, 'role.tars');
+      final basicPath = p.join(root, 'basic_data.tars');
+      final loaded = LoadedIdl(
+        files: {
+          companyPath: parse(filePath: companyPath, src: srcCompany),
+          rolePath: parse(filePath: rolePath, src: srcRole),
+          basicPath: parse(filePath: basicPath, src: srcBasic),
+        },
+      );
+
+      final g = CodeGenerator(prefixWithModule: false, moduleAsSubdir: true);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      final basicOut = outputs.singleWhere(
+        (o) => p.basename(o.outputPath) == 'basic_data.dart',
+      );
+      expect(
+        basicOut.contents,
+        contains("import '../company/company.dart' hide Config;"),
+      );
+      expect(basicOut.contents, contains("import '../role/role.dart';"));
+      expect(basicOut.contents, isNot(contains(' as role;')));
+      expect(basicOut.contents, contains('final Config? config;'));
+    });
+
     test('module prefix avoids aliases', () {
       const srcFoo = '''
 module foo {
