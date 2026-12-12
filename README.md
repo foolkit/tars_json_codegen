@@ -5,6 +5,7 @@
 ## 特性
 
 - 扫描目录下的 `.tars` 文件，提取 `struct` / `enum` 并生成同名 `.dart` 文件
+- 只包含 `interface` / `const` 等没有 `struct` / `enum` 定义的文件不会生成输出（避免产生空文件和无用的 `part` / `import`）
 - 解析 `#include` / `include`（相对路径），自动递归生成依赖的 `.tars`
 - 生成 `@JsonSerializable(explicitToJson: true)`、`part '*.g.dart'`、`@JsonEnum(valueField: 'value')`（enum 生成带 `value` 字段的 enhanced enum）和必要的 `@JsonKey(defaultValue/name)`
 - 默认会把“类型名”加上 module 前缀（例如 `company::Company` → `CompanyCompany`），避免跨文件同名冲突并兼容 json_serializable 的代码生成（可用 `--no-module-prefix` 关闭）

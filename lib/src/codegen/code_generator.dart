@@ -74,6 +74,11 @@ final class CodeGenerator {
     final index = _buildIndex(loaded.files);
     final out = <GeneratedFile>[];
     for (final file in loaded.files.values) {
+      // Files that only contain interfaces/consts (and therefore no struct or
+      // enum declarations) would generate an empty Dart file with a dangling
+      // `part` directive. Skip them entirely; since imports are derived from
+      // referenced declarations, no other file imports them either.
+      if (file.structs.isEmpty && file.enums.isEmpty) continue;
       final outputPath = _outputPathFor(
         tarsFilePath: file.path,
         module: file.module,

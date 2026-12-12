@@ -255,4 +255,68 @@ module bar {
       expect(barOut.contents, contains('final FooFoo? foo;'));
     });
   });
+
+  group('files without declarations', () {
+    const srcInterfaceOnly = '''
+module api {
+  interface DeviceGeneral {
+    int Register(string deviceID);
+  };
+};
+''';
+
+    test('are not generated', () {
+      const srcModel = '''
+module model {
+  struct S {
+    0 optional int id;
+  };
+};
+''';
+
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final apiPath = p.join(root, 'api.tars');
+      final modelPath = p.join(root, 'model.tars');
+      final loaded = LoadedIdl(
+        files: {
+          apiPath: parse(filePath: apiPath, src: srcInterfaceOnly),
+          modelPath: parse(filePath: modelPath, src: srcModel),
+        },
+      );
+
+      final g = CodeGenerator(moduleAsSubdir: true);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      expect(outputs, hasLength(1));
+      final modelOut = outputs.single;
+      expect(
+        modelOut.outputPath,
+        p.normalize(p.absolute(p.join(outRoot, 'model', 'model.dart'))),
+      );
+      expect(modelOut.contents, isNot(contains('api')));
+    });
+
+    test('produce no output when all inputs are interfaces', () {
+      final root = p.normalize(p.absolute('test', '_root'));
+      final outRoot = p.normalize(p.absolute('test', '_out'));
+      final apiPath = p.join(root, 'api.tars');
+      final loaded = LoadedIdl(
+        files: {apiPath: parse(filePath: apiPath, src: srcInterfaceOnly)},
+      );
+
+      final g = CodeGenerator(moduleAsSubdir: true);
+      final outputs = g.generateAll(
+        loaded,
+        outputRoot: outRoot,
+        rootForRelativize: root,
+      );
+
+      expect(outputs, isEmpty);
+    });
+  });
 }
